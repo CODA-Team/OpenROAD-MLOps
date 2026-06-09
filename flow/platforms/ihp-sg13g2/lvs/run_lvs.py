@@ -50,7 +50,7 @@ import os
 import logging
 import klayout.db
 from datetime import datetime
-from subprocess import check_call
+from subprocess import check_call, run
 import time
 
 
@@ -59,8 +59,8 @@ def check_klayout_version():
     Check klayout version and makes sure it would work with the LVS.
     """
     # ======= Checking Klayout version =======
-    klayout_v_ = os.popen("klayout -b -v").read()
-    klayout_v_ = klayout_v_.split("\n")[0]
+    proc = run(["klayout", "-b", "-v"], text=True, capture_output=True, check=False)
+    klayout_v_ = proc.stdout.split("\n")[0]
     klayout_v_list = []
 
     if klayout_v_ == "":
@@ -216,16 +216,19 @@ def generate_klayout_switches(arguments, layout_path, netlist_path):
     return switches
 
 
-def build_switches_string(sws: dict):
+def build_switches_args(sws: dict):
     """
-    Build switches string from dictionary.
+    Build KLayout -rd switch argv from dictionary.
 
     Parameters
     ----------
     sws : dict
-        Dictionary that holds the Antenna switches.
+        Dictionary that holds the LVS switches.
     """
-    return " ".join(f"-rd {k}={v}" for k, v in sws.items())
+    args = []
+    for key, value in sws.items():
+        args.extend(["-rd", f"{key}={value}"])
+    return args
 
 
 def check_lvs_results(results_db_files: list):
@@ -274,10 +277,8 @@ def run_check(lvs_file: str, path: str, run_dir: str, sws: dict):
     new_sws["report"] = report_path
     new_sws["target_netlist"] = ext_net_path
 
-    sws_str = build_switches_string(new_sws)
-
-    run_str = f"klayout -b -r {lvs_file} {sws_str}"
-    check_call(run_str, shell=True)
+    run_args = ["klayout", "-b", "-r", lvs_file, *build_switches_args(new_sws)]
+    check_call(run_args)
 
     return report_path
 

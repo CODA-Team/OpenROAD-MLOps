@@ -83,6 +83,7 @@ def run(argv: list[str] | None = None) -> int:
 
     log_file = None
     if args.log:
+        os.makedirs(os.path.dirname(os.path.abspath(args.log)), exist_ok=True)
         log_file = open(args.log, "a" if args.append else "w")
 
     wall_start = time.monotonic()

@@ -107,6 +107,9 @@ Document for detailed local build from sources and installation steps found [her
 - For details about the OpenROAD and the available features and
   individual flows commands, see the documentation
   [here](https://openroad.readthedocs.io/en/latest/).
+- For the experimental Python ORFS workflow, including how to build a
+  Python-enabled OpenROAD binary and run Python-driven stages, see
+  [Python ORFS Workflow](./docs/user/PythonWorkflow.md).
 - For details about automated flow setup, see ORFS docs
   [here](https://openroad-flow-scripts.readthedocs.io/en/latest/index2.html#getting-started-with-openroad-flow-scripts).
 - Flow tutorial to run the complete OpenROAD based flow from

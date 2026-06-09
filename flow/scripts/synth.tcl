@@ -31,6 +31,116 @@ proc get_dfflegalize_args { file_path } {
   return $legalize_args
 }
 
+proc debug_rtlil_trace { label } {
+  if { [env_var_exists_and_non_empty ORFS_YOSYS_DEBUG_RTLIL_TRACE] } {
+    write_rtlil $::env(OBJECTS_DIR)/yosys_trace_${label}.rtlil
+  }
+}
+
+proc run_second_fine_replay_with_trace { top synth_full_args } {
+  set args [list -top $top -noabc {*}$synth_full_args]
+  set hieropt_flag [list]
+  set techmap_cmd techmap
+  set extra_maps [list]
+  set lut 0
+  set flowmap 0
+  set abc abc
+
+  for { set index 0 } { $index < [llength $args] } { incr index } {
+    set arg [lindex $args $index]
+    switch -- $arg {
+      -top -
+      -encfile {
+        incr index
+      }
+      -auto-top -
+      -flatten -
+      -nofsm -
+      -noabc -
+      -booth -
+      -noalumacc -
+      -nordff -
+      -noshare -
+      -no-rw-check {
+      }
+      -lut {
+        incr index
+        set lut [lindex $args $index]
+      }
+      -abc9 {
+        set abc abc9
+      }
+      -flowmap {
+        set flowmap 1
+      }
+      -extra-map {
+        incr index
+        lappend extra_maps [lindex $args $index]
+      }
+      -hieropt {
+        set hieropt_flag [list -hier]
+      }
+      -relativeshare {
+        set techmap_cmd "techmap -relativeshare"
+      }
+      default {
+        error "unsupported synth argument for traced second fine replay: $arg"
+      }
+    }
+  }
+
+  debug_rtlil_trace second_fine_replay_begin
+  log_cmd opt -fast -full {*}$hieropt_flag
+  debug_rtlil_trace second_fine_replay_after_opt_fast_full
+  log_cmd memory_map
+  debug_rtlil_trace second_fine_replay_after_memory_map
+  log_cmd opt -full
+  debug_rtlil_trace second_fine_replay_after_opt_full
+
+  if { [llength $extra_maps] } {
+    set techmap_args [list -map +/techmap.v]
+    foreach file $extra_maps {
+      lappend techmap_args -map $file
+    }
+    log_cmd {*}$techmap_cmd {*}$techmap_args
+  } else {
+    log_cmd {*}$techmap_cmd
+  }
+  debug_rtlil_trace second_fine_replay_after_techmap
+
+  if { $lut && !$flowmap } {
+    log_cmd {*}$techmap_cmd -map +/gate2lut.v -D LUT_WIDTH=$lut
+    debug_rtlil_trace second_fine_replay_after_gate2lut
+    log_cmd clean
+    log_cmd opt_lut
+    debug_rtlil_trace second_fine_replay_after_opt_lut
+  } elseif { $flowmap } {
+    log_cmd flowmap -maxlut $lut
+    debug_rtlil_trace second_fine_replay_after_flowmap
+  }
+
+  log_cmd opt -fast {*}$hieropt_flag
+  debug_rtlil_trace second_fine_replay_after_opt_fast
+
+  # The ORFS replay passes -noabc today, but keep this branch aligned with the
+  # Yosys synth fine script for future trace use.
+  if { 0 } {
+    if { $lut } {
+      log_cmd $abc -lut $lut
+    } else {
+      log_cmd $abc
+    }
+    debug_rtlil_trace second_fine_replay_after_internal_abc
+    log_cmd opt -fast
+    debug_rtlil_trace second_fine_replay_after_internal_abc_opt_fast
+  }
+
+  log_cmd hierarchy -check
+  log_cmd stat
+  log_cmd check
+  debug_rtlil_trace second_fine_replay_after_check
+}
+
 source $::env(SCRIPTS_DIR)/synth_preamble.tcl
 if { [env_var_exists_and_non_empty SYNTH_CHECKPOINT] } {
   read_checkpoint $::env(SYNTH_CHECKPOINT)
@@ -143,6 +253,7 @@ if {
   synth -flatten -run coarse:fine {*}$synth_full_args
 }
 
+debug_rtlil_trace post_initial_synth
 
 if { $::env(SYNTH_MOCK_LARGE_MEMORIES) } {
   memory_collect
@@ -192,8 +303,14 @@ if {
 } {
   source $::env(SCRIPTS_DIR)/synth_wrap_operators.tcl
 } else {
-  synth -top $::env(DESIGN_NAME) -run fine: -noabc {*}$synth_full_args
+  if { [env_var_exists_and_non_empty ORFS_YOSYS_DEBUG_RTLIL_TRACE] } {
+    run_second_fine_replay_with_trace $::env(DESIGN_NAME) $synth_full_args
+  } else {
+    synth -top $::env(DESIGN_NAME) -run fine: -noabc {*}$synth_full_args
+  }
 }
+
+debug_rtlil_trace post_second_fine
 
 # Get rid of indigestibles
 chformal -remove
@@ -206,6 +323,7 @@ renames -wire
 
 # Optimize the design
 opt -purge
+debug_rtlil_trace post_rename_opt
 
 # Technology mapping of adders
 if {
@@ -226,11 +344,13 @@ if {
   # Quick optimization
   opt -fast -purge
 }
+debug_rtlil_trace post_adder_map
 
 # Technology mapping of latches
 if { [env_var_exists_and_non_empty LATCH_MAP_FILE] } {
   techmap -map $::env(LATCH_MAP_FILE)
 }
+debug_rtlil_trace post_latch_map
 
 # Technology mapping of flip-flops
 # dfflibmap only supports one liberty file
@@ -244,9 +364,22 @@ if { [env_var_exists_and_non_empty DFF_LIB_FILE] } {
   dfflibmap {*}$lib_args {*}$lib_dont_use_args
 }
 opt
+debug_rtlil_trace post_dff_map
 
 # Replace undef values with defined constants
 setundef -zero
+
+if {
+  [env_var_exists_and_non_empty ORFS_YOSYS_DEBUG_RTLIL_DUMPS] ||
+  [env_var_exists_and_non_empty ORFS_YOSYS_DEBUG_DUMPS]
+} {
+  set dump_prefix $::env(OBJECTS_DIR)/yosys_debug_preabc
+  write_rtlil ${dump_prefix}.rtlil
+}
+if { [env_var_exists_and_non_empty ORFS_YOSYS_DEBUG_DUMPS] } {
+  set dump_prefix $::env(OBJECTS_DIR)/yosys_debug_preabc
+  write_blif -icells -conn -attr -param -cname ${dump_prefix}.blif
+}
 
 if {
   ![env_var_exists_and_non_empty SYNTH_WRAPPED_OPERATORS] &&
@@ -259,6 +392,18 @@ if {
   set abc_args [lrange $abc_args 2 end]
   log_cmd abc_new {*}$abc_args
   delete {t:$specify*}
+}
+
+if {
+  [env_var_exists_and_non_empty ORFS_YOSYS_DEBUG_RTLIL_DUMPS] ||
+  [env_var_exists_and_non_empty ORFS_YOSYS_DEBUG_DUMPS]
+} {
+  set dump_prefix $::env(OBJECTS_DIR)/yosys_debug_postabc
+  write_rtlil ${dump_prefix}.rtlil
+}
+if { [env_var_exists_and_non_empty ORFS_YOSYS_DEBUG_DUMPS] } {
+  set dump_prefix $::env(OBJECTS_DIR)/yosys_debug_postabc
+  write_blif -icells -conn -attr -param -cname ${dump_prefix}.blif
 }
 
 # Splitting nets resolves unwanted compound assign statements in

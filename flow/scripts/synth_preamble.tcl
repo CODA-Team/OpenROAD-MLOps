@@ -175,6 +175,10 @@ if { [env_var_exists_and_non_empty SDC_FILE_CLOCK_PERIOD] } {
   close $fp
 }
 
+if { [env_var_exists_and_non_empty ORFS_YOSYS_ABC_DEBUG] } {
+  lappend abc_args -nocleanup -showtmp
+}
+
 set constr [open $::env(OBJECTS_DIR)/abc.constr w]
 puts $constr "set_driving_cell $::env(ABC_DRIVER_CELL)"
 puts $constr "set_load $::env(ABC_LOAD_IN_FF)"
